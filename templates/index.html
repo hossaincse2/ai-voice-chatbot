@@ -1,0 +1,477 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Voice-to-Voice Chatbot</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        .recording {
+            animation: pulse 1.5s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+        }
+
+        // Browser-based TTS fallback using Web Speech API
+        function useBrowserTTS(text) {
+            if ('speechSynthesis' in window) {
+                // Cancel any ongoing speech
+                speechSynthesis.cancel();
+
+                const utterance = new SpeechSynthesisUtterance(text);
+
+                // Configure voice settings
+                utterance.rate = 0.9;
+                utterance.pitch = 1.0;
+                utterance.volume = 1.0;
+
+                // Try to use a nice English voice
+                const voices = speechSynthesis.getVoices();
+                const englishVoice = voices.find(voice =>
+                    voice.lang.startsWith('en') &&
+                    (voice.name.includes('Google') || voice.name.includes('Microsoft') || voice.name.includes('Apple'))
+                );
+
+                if (englishVoice) {
+                    utterance.voice = englishVoice;
+                }
+
+                // Event handlers
+                utterance.onstart = () => {
+                    addMessage('🎵 Using browser text-to-speech...', 'system');
+                    systemStatus.textContent = 'Speaking (Browser TTS)';
+                    systemStatus.className = 'font-medium text-blue-600';
+                };
+
+                utterance.onend = () => {
+                    systemStatus.textContent = 'Ready';
+                    systemStatus.className = 'font-medium text-green-600';
+                };
+
+                utterance.onerror = () => {
+                    addMessage('🔇 Text-to-speech is not available, but here\'s the text response above.', 'system');
+                    systemStatus.textContent = 'Ready (TTS Unavailable)';
+                    systemStatus.className = 'font-medium text-yellow-600';
+                };
+
+                // Speak the text
+                speechSynthesis.speak(utterance);
+
+            } else {
+                // Browser doesn't support speech synthesis
+                addMessage('🔇 Text-to-speech is not available in your browser, but here\'s the text response above.', 'system');
+                systemStatus.textContent = 'Ready (TTS Unavailable)';
+                systemStatus.className = 'font-medium text-yellow-600';
+            }
+        }
+        .wave-animation {
+            background: linear-gradient(45deg, #3b82f6, #8b5cf6, #06b6d4);
+            background-size: 300% 300%;
+            animation: wave 2s ease-in-out infinite;
+        }
+        @keyframes wave {
+            0%, 100% { background-position: 0% 50%; }
+            50% { background-position: 100% 50%; }
+        }
+        .message-user {
+            background: linear-gradient(135deg, #60a5fa, #3b82f6);
+            color: white;
+        }
+        .message-assistant {
+            background: linear-gradient(135deg, #34d399, #10b981);
+            color: white;
+        }
+        .message-system {
+            background: linear-gradient(135deg, #f59e0b, #d97706);
+            color: white;
+        }
+        .message-error {
+            background: linear-gradient(135deg, #f87171, #ef4444);
+            color: white;
+        }
+    </style>
+</head>
+<body class="bg-gradient-to-br from-blue-50 to-purple-50 min-h-screen">
+    <div class="container mx-auto px-4 py-8 max-w-4xl">
+        <!-- Header -->
+        <div class="text-center mb-8">
+            <h1 class="text-4xl font-bold text-gray-800 mb-2">🎤 Voice Chatbot</h1>
+            <p class="text-gray-600">Powered by OpenAI Whisper + TTS | Ask me anything!</p>
+        </div>
+
+        <!-- Main Interface -->
+        <div class="bg-white rounded-2xl shadow-xl p-6 mb-6">
+            <!-- Recording Button -->
+            <div class="text-center mb-6">
+                <button id="recordBtn"
+                        class="bg-blue-500 hover:bg-blue-600 text-white font-bold py-4 px-8 rounded-full transition-all duration-300 transform hover:scale-105 shadow-lg">
+                    🎤 Click to Speak
+                </button>
+                <div id="recordingStatus" class="mt-2 text-sm text-gray-500"></div>
+            </div>
+
+            <!-- Chat Messages -->
+            <div id="chatMessages" class="space-y-4 mb-6 max-h-96 overflow-y-auto border rounded-lg p-4 bg-gray-50">
+                <div class="p-4 rounded-lg bg-gradient-to-r from-blue-100 to-purple-100 border-l-4 border-blue-500">
+                    <p class="text-gray-700">👋 Hi! I'm your OpenAI-powered voice assistant. Click the microphone button and start speaking, or type your message below!</p>
+                </div>
+            </div>
+
+            <!-- Text Input Alternative -->
+            <div class="mb-4">
+                <div class="flex gap-2">
+                    <input type="text" id="textInput" placeholder="Or type your message here..."
+                           class="flex-1 px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500">
+                    <button id="sendTextBtn"
+                            class="bg-green-500 hover:bg-green-600 text-white px-6 py-2 rounded-lg transition-colors">
+                        Send
+                    </button>
+                </div>
+            </div>
+
+            <!-- Loading Animation -->
+            <div id="loadingIndicator" class="hidden text-center py-4">
+                <div class="wave-animation w-16 h-2 mx-auto rounded-full"></div>
+                <p class="text-sm text-gray-500 mt-2">Processing your request...</p>
+            </div>
+
+            <!-- Audio Player -->
+            <audio id="audioPlayer" controls class="hidden w-full mt-4"></audio>
+        </div>
+
+        <!-- FAQ Examples -->
+        <div class="bg-white rounded-xl shadow-lg p-6 mb-6">
+            <h3 class="text-lg font-semibold text-gray-800 mb-4">💡 Try asking me:</h3>
+            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                <button class="faq-example text-left bg-gradient-to-r from-blue-50 to-blue-100 hover:from-blue-100 hover:to-blue-200 p-3 rounded-lg transition-all duration-200 border border-blue-200"
+                        data-question="What is AI?">
+                    <div class="font-medium text-blue-800">"What is AI?"</div>
+                    <div class="text-sm text-blue-600">FAQ Answer</div>
+                </button>
+                <button class="faq-example text-left bg-gradient-to-r from-green-50 to-green-100 hover:from-green-100 hover:to-green-200 p-3 rounded-lg transition-all duration-200 border border-green-200"
+                        data-question="Who created Python?">
+                    <div class="font-medium text-green-800">"Who created Python?"</div>
+                    <div class="text-sm text-green-600">FAQ Answer</div>
+                </button>
+                <button class="faq-example text-left bg-gradient-to-r from-purple-50 to-purple-100 hover:from-purple-100 hover:to-purple-200 p-3 rounded-lg transition-all duration-200 border border-purple-200"
+                        data-question="Search latest AI news">
+                    <div class="font-medium text-purple-800">"Search latest AI news"</div>
+                    <div class="text-sm text-purple-600">Web Search</div>
+                </button>
+                <button class="faq-example text-left bg-gradient-to-r from-yellow-50 to-yellow-100 hover:from-yellow-100 hover:to-yellow-200 p-3 rounded-lg transition-all duration-200 border border-yellow-200"
+                        data-question="What is machine learning?">
+                    <div class="font-medium text-yellow-800">"What is machine learning?"</div>
+                    <div class="text-sm text-yellow-600">FAQ Answer</div>
+                </button>
+                <button class="faq-example text-left bg-gradient-to-r from-red-50 to-red-100 hover:from-red-100 hover:to-red-200 p-3 rounded-lg transition-all duration-200 border border-red-200"
+                        data-question="What is Flask?">
+                    <div class="font-medium text-red-800">"What is Flask?"</div>
+                    <div class="text-sm text-red-600">FAQ Answer</div>
+                </button>
+                <button class="faq-example text-left bg-gradient-to-r from-indigo-50 to-indigo-100 hover:from-indigo-100 hover:to-indigo-200 p-3 rounded-lg transition-all duration-200 border border-indigo-200"
+                        data-question="Tell me about JavaScript">
+                    <div class="font-medium text-indigo-800">"Tell me about JavaScript"</div>
+                    <div class="text-sm text-indigo-600">FAQ Answer</div>
+                </button>
+            </div>
+        </div>
+
+        <!-- Status Bar -->
+        <div class="bg-white rounded-lg shadow-lg p-4 text-center">
+            <p class="text-sm text-gray-600">
+                Status: <span id="systemStatus" class="font-medium text-green-600">Ready</span>
+            </p>
+            <p class="text-xs text-gray-400 mt-1">
+                🎤 OpenAI Whisper STT | 💬 Text Input | 📚 FAQ Database | 🌐 Web Search | 🔊 OpenAI TTS
+            </p>
+        </div>
+    </div>
+
+    <script>
+        let mediaRecorder;
+        let audioChunks = [];
+        let isRecording = false;
+
+        const recordBtn = document.getElementById('recordBtn');
+        const recordingStatus = document.getElementById('recordingStatus');
+        const chatMessages = document.getElementById('chatMessages');
+        const loadingIndicator = document.getElementById('loadingIndicator');
+        const audioPlayer = document.getElementById('audioPlayer');
+        const systemStatus = document.getElementById('systemStatus');
+        const textInput = document.getElementById('textInput');
+        const sendTextBtn = document.getElementById('sendTextBtn');
+
+        // Initialize
+        document.addEventListener('DOMContentLoaded', function() {
+            // Load voices for browser TTS (they load asynchronously)
+            if ('speechSynthesis' in window) {
+                speechSynthesis.getVoices(); // This triggers voice loading
+                speechSynthesis.onvoiceschanged = () => {
+                    console.log('Browser TTS voices loaded:', speechSynthesis.getVoices().length);
+                };
+            }
+
+            // Add click handlers for FAQ examples
+            document.querySelectorAll('.faq-example').forEach(button => {
+                button.addEventListener('click', function() {
+                    const question = this.dataset.question;
+                    processTextInput(question);
+                });
+            });
+
+            // Add text input handlers
+            sendTextBtn.addEventListener('click', function() {
+                const text = textInput.value.trim();
+                if (text) {
+                    processTextInput(text);
+                    textInput.value = '';
+                }
+            });
+
+            textInput.addEventListener('keypress', function(e) {
+                if (e.key === 'Enter') {
+                    const text = textInput.value.trim();
+                    if (text) {
+                        processTextInput(text);
+                        textInput.value = '';
+                    }
+                }
+            });
+        });
+
+        recordBtn.addEventListener('click', toggleRecording);
+
+        async function toggleRecording() {
+            if (!isRecording) {
+                await startRecording();
+            } else {
+                stopRecording();
+            }
+        }
+
+        async function startRecording() {
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({
+                    audio: {
+                        echoCancellation: true,
+                        noiseSuppression: true,
+                        sampleRate: 16000
+                    }
+                });
+
+                mediaRecorder = new MediaRecorder(stream, {
+                    mimeType: 'audio/webm;codecs=opus'
+                });
+                audioChunks = [];
+
+                mediaRecorder.ondataavailable = (event) => {
+                    if (event.data.size > 0) {
+                        audioChunks.push(event.data);
+                    }
+                };
+
+                mediaRecorder.onstop = () => {
+                    const audioBlob = new Blob(audioChunks, { type: 'audio/webm' });
+                    processAudioInput(audioBlob);
+
+                    // Stop all tracks
+                    stream.getTracks().forEach(track => track.stop());
+                };
+
+                mediaRecorder.start();
+                isRecording = true;
+
+                recordBtn.innerHTML = '🛑 Stop Recording';
+                recordBtn.classList.add('recording', 'bg-red-500', 'hover:bg-red-600');
+                recordBtn.classList.remove('bg-blue-500', 'hover:bg-blue-600');
+                recordingStatus.textContent = 'Recording... Click to stop';
+                systemStatus.textContent = 'Recording';
+                systemStatus.className = 'font-medium text-red-600';
+
+            } catch (error) {
+                console.error('Error accessing microphone:', error);
+                addMessage('❌ Error: Could not access microphone. Please check permissions.', 'error');
+                systemStatus.textContent = 'Microphone Error';
+                systemStatus.className = 'font-medium text-red-600';
+            }
+        }
+
+        function stopRecording() {
+            if (mediaRecorder && isRecording) {
+                mediaRecorder.stop();
+
+                isRecording = false;
+                recordBtn.innerHTML = '🎤 Click to Speak';
+                recordBtn.classList.remove('recording', 'bg-red-500', 'hover:bg-red-600');
+                recordBtn.classList.add('bg-blue-500', 'hover:bg-blue-600');
+                recordingStatus.textContent = '';
+                systemStatus.textContent = 'Processing';
+                systemStatus.className = 'font-medium text-yellow-600';
+            }
+        }
+
+        async function processAudioInput(audioBlob) {
+            showLoading(true);
+            addMessage('🎵 Processing your voice message...', 'system');
+
+            try {
+                // Convert audio to text
+                const formData = new FormData();
+                formData.append('audio', audioBlob, 'recording.webm');
+
+                const sttResponse = await fetch('/speech-to-text', {
+                    method: 'POST',
+                    body: formData
+                });
+
+                const sttResult = await sttResponse.json();
+
+                if (sttResult.success) {
+                    const userText = sttResult.text;
+                    addMessage(`👤 You said: "${userText}"`, 'user');
+
+                    // Process the transcribed text
+                    await processTextInput(userText);
+                } else {
+                    addMessage(`❌ Speech recognition error: ${sttResult.error}`, 'error');
+                    systemStatus.textContent = 'Speech Recognition Error';
+                    systemStatus.className = 'font-medium text-red-600';
+                }
+
+            } catch (error) {
+                console.error('Error processing audio:', error);
+                addMessage('❌ Error processing audio. Please try again.', 'error');
+                systemStatus.textContent = 'Processing Error';
+                systemStatus.className = 'font-medium text-red-600';
+            }
+
+            showLoading(false);
+        }
+
+        async function processTextInput(text) {
+            // Add user message if it's from text input
+            if (!text.startsWith('👤')) {
+                addMessage(`💬 You asked: "${text}"`, 'user');
+            }
+
+            showLoading(true);
+
+            try {
+                // Get chatbot response
+                const chatResponse = await fetch('/chat', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({ message: text })
+                });
+
+                const chatResult = await chatResponse.json();
+
+                if (chatResult.success) {
+                    const responseText = chatResult.response;
+                    const sourceType = chatResult.source_type;
+
+                    // Add response message with source indicator
+                    const sourceEmoji = sourceType === 'faq' ? '📚' : sourceType === 'web_search' ? '🌐' : '🤖';
+                    addMessage(`${sourceEmoji} ${responseText}`, 'assistant');
+
+                    // Convert response to speech
+                    try {
+                        const ttsResponse = await fetch('/text-to-speech', {
+                            method: 'POST',
+                            headers: {
+                                'Content-Type': 'application/json',
+                            },
+                            body: JSON.stringify({ text: responseText })
+                        });
+
+                        const ttsResult = await ttsResponse.json();
+
+                        if (ttsResult.success) {
+                            // Play the audio response from server (OpenAI returns MP3)
+                            const audioSrc = `data:audio/mp3;base64,${ttsResult.audio}`;
+                            audioPlayer.src = audioSrc;
+                            audioPlayer.classList.remove('hidden');
+                            audioPlayer.play();
+
+                            systemStatus.textContent = 'Playing Response';
+                            systemStatus.className = 'font-medium text-green-600';
+
+                            audioPlayer.onended = () => {
+                                systemStatus.textContent = 'Ready';
+                                systemStatus.className = 'font-medium text-green-600';
+                            };
+                        } else {
+                            // Fallback to browser's built-in TTS
+                            console.log('Server TTS failed, using browser TTS fallback');
+                            useBrowserTTS(responseText);
+                        }
+                    } catch (ttsError) {
+                        console.error('TTS Error:', ttsError);
+                        // Fallback to browser's built-in TTS
+                        console.log('Server TTS unavailable, using browser TTS fallback');
+                        useBrowserTTS(responseText);
+                    }
+                } else {
+                    addMessage(`❌ Chat error: ${chatResult.error}`, 'error');
+                    systemStatus.textContent = 'Chat Error';
+                    systemStatus.className = 'font-medium text-red-600';
+                }
+
+            } catch (error) {
+                console.error('Error processing text:', error);
+                addMessage('❌ Error processing your message. Please try again.', 'error');
+                systemStatus.textContent = 'Processing Error';
+                systemStatus.className = 'font-medium text-red-600';
+            }
+
+            showLoading(false);
+        }
+
+        function addMessage(text, type) {
+            const messageDiv = document.createElement('div');
+            messageDiv.className = `p-4 rounded-lg ${getMessageClass(type)} shadow-sm`;
+            messageDiv.innerHTML = `<p class="text-sm">${text}</p>`;
+            chatMessages.appendChild(messageDiv);
+            chatMessages.scrollTop = chatMessages.scrollHeight;
+        }
+
+        function getMessageClass(type) {
+            switch(type) {
+                case 'user':
+                    return 'message-user';
+                case 'assistant':
+                    return 'message-assistant';
+                case 'system':
+                    return 'message-system';
+                case 'error':
+                    return 'message-error';
+                default:
+                    return 'bg-gray-100 text-gray-800';
+            }
+        }
+
+        function showLoading(show) {
+            if (show) {
+                loadingIndicator.classList.remove('hidden');
+            } else {
+                loadingIndicator.classList.add('hidden');
+            }
+        }
+
+        // Test connection on page load
+        fetch('/test')
+            .then(response => response.json())
+            .then(data => {
+                console.log('Server test:', data);
+                systemStatus.textContent = 'Ready';
+                systemStatus.className = 'font-medium text-green-600';
+            })
+            .catch(error => {
+                console.error('Server connection error:', error);
+                systemStatus.textContent = 'Server Error';
+                systemStatus.className = 'font-medium text-red-600';
+                addMessage('❌ Cannot connect to server. Please check if the Flask app is running.', 'error');
+            });
+    </script>
+</body>
+</html>
